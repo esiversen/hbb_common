@@ -146,7 +146,29 @@ pub async fn connect_tcp<
     connect_tcp_local(target, None, ms_timeout).await
 }
 
-// This function connects directly to the target without checking for websocket endpoints.
+#[inline]
+fn is_wan_signaling_or_relay_target(target: &str) -> bool {
+    let host = websocket::extract_host_only(target);
+    if host.is_empty() {
+        return false;
+    }
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if clean.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        if ip.is_loopback() {
+            return false;
+        }
+    }
+    match split_host_port(target) {
+        Some((_, p)) => crate::tcp::WAN_RAW_PORT_RANGE.contains(&(p as u16)),
+        None => !crate::is_ip_str(target),
+    }
+}
+
+// This function connects directly to the target without checking for websocket endpoints,
+// except when WSS-443 policy forbids raw WAN dials on RustDesk signaling/relay ports.
 pub async fn connect_tcp_local<
     't,
     T: IntoTargetAddr<'t> + ToSocketAddrs + IsResolvedSocketAddr + std::fmt::Display,
@@ -155,6 +177,16 @@ pub async fn connect_tcp_local<
     local: Option<SocketAddr>,
     ms_timeout: u64,
 ) -> ResultType<Stream> {
+    let target_str = target.to_string();
+    if crate::config::use_ws() && is_wan_signaling_or_relay_target(&target_str) {
+        let ws_target = check_ws(&target_str);
+        if is_ws_endpoint(&ws_target) {
+            return Ok(Stream::WebSocket(
+                websocket::WsFramedStream::new(ws_target, local, ms_timeout).await?,
+            ));
+        }
+    }
+
     if let Some(conf) = Config::get_socks() {
         return Ok(Stream::Tcp(
             FramedStream::connect(target, local, &conf, ms_timeout).await?,
@@ -217,6 +249,9 @@ async fn resolve_target(target: &str) -> ResultType<SocketAddr> {
 /// one answers: an AAAA the server refuses is passed over for its A record, which the order alone
 /// would not do. For the rendezvous registration and the punch reply, which live on what it picks.
 async fn test_target(target: &str) -> ResultType<SocketAddr> {
+    if crate::config::use_ws() && is_wan_signaling_or_relay_target(target) {
+        return resolve_target(target).await;
+    }
     if let Ok(Ok(s)) = super::timeout(1000, tokio::net::TcpStream::connect(target)).await {
         if let Ok(addr) = s.peer_addr() {
             return Ok(addr);
@@ -227,6 +262,9 @@ async fn test_target(target: &str) -> ResultType<SocketAddr> {
 
 #[inline]
 pub async fn new_direct_udp_for(target: &str) -> ResultType<(Arc<UdpSocket>, SocketAddr)> {
+    if crate::config::use_ws() && is_wan_signaling_or_relay_target(target) {
+        crate::bail!("Raw WAN UDP disabled by WSS-443 policy");
+    }
     let peer_addr = test_target(target).await?;
     let local_addr = Config::get_any_listen_addr(peer_addr.is_ipv4());
     let socket = UdpSocket::bind(local_addr).await?;
@@ -240,6 +278,9 @@ pub async fn new_direct_udp_for(target: &str) -> ResultType<(Arc<UdpSocket>, Soc
 pub async fn new_direct_udp_for_unverified(
     target: &str,
 ) -> ResultType<(Arc<UdpSocket>, SocketAddr)> {
+    if crate::config::use_ws() && is_wan_signaling_or_relay_target(target) {
+        crate::bail!("Raw WAN UDP disabled by WSS-443 policy");
+    }
     let peer_addr = super::timeout(1000, resolve_target(target)).await??;
     let local_addr = Config::get_any_listen_addr(peer_addr.is_ipv4());
     let socket = UdpSocket::bind(local_addr).await?;
@@ -251,6 +292,9 @@ pub async fn new_udp_for(
     target: &str,
     ms_timeout: u64,
 ) -> ResultType<(FramedSocket, TargetAddr<'static>)> {
+    if crate::config::use_ws() && is_wan_signaling_or_relay_target(target) {
+        crate::bail!("Raw WAN UDP disabled by WSS-443 policy");
+    }
     let (ipv4, target) = if NetworkType::Direct == Config::get_network_type() {
         let addr = test_target(target).await?;
         (addr.is_ipv4(), addr.into_target_addr()?)

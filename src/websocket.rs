@@ -2,7 +2,7 @@ use crate::{
     config::{
         keys::{OPTION_RELAY_SERVER, OPTION_WEBSOCKET_PORT},
         use_ws, Config, Socks5Server, EXE_RENDEZVOUS_SERVER, PROD_RENDEZVOUS_SERVER, RELAY_PORT,
-        RENDEZVOUS_PORT,
+        RENDEZVOUS_PORT, RENDEZVOUS_SERVER, WS_RELAY_PORT, WS_RENDEZVOUS_PORT,
     },
     protobuf::Message,
     socket_client::split_host_port,
@@ -467,6 +467,129 @@ pub fn is_ws_endpoint(endpoint: &str) -> bool {
  * @param endpoint The endpoint to convert
  * @return The converted WebSocket endpoint
  */
+pub fn extract_host_only(endpoint: &str) -> String {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let without_scheme = trimmed
+        .find("://")
+        .map(|idx| &trimmed[idx + 3..])
+        .unwrap_or(trimmed);
+    let authority = without_scheme
+        .find(&['/', '?'][..])
+        .map(|idx| &without_scheme[..idx])
+        .unwrap_or(without_scheme);
+    if let Some((host, _)) = split_host_port(authority) {
+        host
+    } else {
+        authority.to_string()
+    }
+}
+
+pub fn is_loopback_or_private_host(host: &str) -> bool {
+    let clean = host.trim().trim_start_matches('[').trim_end_matches(']');
+    if clean.is_empty() || clean.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_unspecified() || v4.is_private() || v4.is_link_local()
+            }
+            std::net::IpAddr::V6(v6) => {
+                let seg0 = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (seg0 & 0xfe00) == 0xfc00
+                    || (seg0 & 0xffc0) == 0xfe80
+            }
+        };
+    }
+    false
+}
+
+/// Convert a rendezvous (`is_relay = false`) or relay (`is_relay = true`) endpoint
+/// into its canonical path-based `wss://<host>/ws/{id|relay}` URL on TCP port 443
+/// (or `ws://<ip>:<ws_port>` for raw loopback/IP test endpoints).
+pub fn to_wss_443_endpoint(endpoint: &str, is_relay: bool) -> String {
+    let target = if endpoint.trim().is_empty() {
+        RENDEZVOUS_SERVER
+    } else {
+        endpoint.trim()
+    };
+    if is_ws_endpoint(target) {
+        return target.to_string();
+    }
+    let default_port = if is_relay { RELAY_PORT } else { RENDEZVOUS_PORT };
+    let host_only = extract_host_only(target);
+    if crate::is_ip_str(target) || crate::is_ip_str(&host_only) {
+        let with_port = crate::socket_client::check_port(target, default_port);
+        return check_ws(&with_port);
+    }
+    let relay_server = Config::get_option(OPTION_RELAY_SERVER);
+    let port = websocket_port(&host_only, &relay_server)
+        .filter(|&p| p != 443)
+        .map(|p| format!(":{}", p))
+        .unwrap_or_default();
+    let path = if is_relay { "/ws/relay" } else { "/ws/id" };
+    let api_server = Config::get_option("api-server");
+    let protocol = if api_server.starts_with("http://") {
+        "ws"
+    } else {
+        "wss"
+    };
+    format!("{}://{}{}{}", protocol, host_only, port, path)
+}
+
+/// Normalize a relay server host for protobuf signaling (`RequestRelay` / `RelayResponse`),
+/// replacing empty, loopback (`127.0.0.1`), or RFC1918 LAN addresses advertised by `hbbs`
+/// behind `cloudflared` + Nginx with the public relay hostname (`support.iversentek.us`).
+pub fn normalize_relay_host(relay_server: &str, rendezvous_server: &str) -> String {
+    if is_ws_endpoint(relay_server) {
+        return relay_server.to_string();
+    }
+    let rz_host = extract_host_only(rendezvous_server);
+    let configured_relay = Config::get_option(OPTION_RELAY_SERVER);
+    let cfg_relay_host = extract_host_only(&configured_relay);
+    let provided_host = extract_host_only(relay_server);
+
+    if !rz_host.is_empty() && !is_loopback_or_private_host(&rz_host) {
+        if provided_host.is_empty() || is_loopback_or_private_host(&provided_host) {
+            return if !cfg_relay_host.is_empty() && !is_loopback_or_private_host(&cfg_relay_host) {
+                configured_relay
+            } else {
+                rz_host
+            };
+        }
+    }
+    if relay_server.trim().is_empty() {
+        if !configured_relay.is_empty() {
+            return configured_relay;
+        }
+        if !rz_host.is_empty() {
+            return crate::socket_client::check_port(&rz_host, RELAY_PORT);
+        }
+        return RENDEZVOUS_SERVER.to_string();
+    }
+    relay_server.to_string()
+}
+
+/// Normalize a relay server hint (which may be empty, `127.0.0.1`, or a private LAN IP
+/// when `hbbs` runs behind `cloudflared` + Nginx on `127.0.0.1:21118`) so WAN sessions
+/// always dial `wss://<public_host>/ws/relay` over TLS on port 443.
+pub fn normalize_relay_endpoint(relay_server: &str, rendezvous_server: &str) -> String {
+    if is_ws_endpoint(relay_server) {
+        return relay_server.to_string();
+    }
+    let normalized_host = normalize_relay_host(relay_server, rendezvous_server);
+    if use_ws() {
+        to_wss_443_endpoint(&normalized_host, true)
+    } else {
+        crate::socket_client::check_port(&normalized_host, RELAY_PORT)
+    }
+}
+
 pub fn check_ws(endpoint: &str) -> String {
     if !use_ws() {
         return endpoint.to_string();
@@ -480,9 +603,9 @@ pub fn check_ws(endpoint: &str) -> String {
         return endpoint.to_string();
     }
 
-    let Some((endpoint_host, endpoint_port)) = split_host_port(endpoint) else {
-        debug_assert!(false, "endpoint doesn't have port");
-        return endpoint.to_string();
+    let (endpoint_host, endpoint_port) = match split_host_port(endpoint) {
+        Some(hp) => hp,
+        None => (endpoint.to_string(), RENDEZVOUS_PORT),
     };
 
     let custom_rendezvous_server = Config::get_rendezvous_server();
@@ -500,32 +623,37 @@ pub fn check_ws(endpoint: &str) -> String {
     } else if endpoint_port == rendezvous_port - 1 {
         // online
         (false, endpoint_port + 3)
+    } else if endpoint_port == WS_RENDEZVOUS_PORT {
+        (false, endpoint_port)
     } else if endpoint_port == relay_port || endpoint_port == rendezvous_port + 1 {
         // relay
         // https://github.com/rustdesk/rustdesk/blob/6ffbcd1375771f2482ec4810680623a269be70f1/src/rendezvous_mediator.rs#L615
         // https://github.com/rustdesk/rustdesk-server/blob/235a3c326ceb665e941edb50ab79faa1208f7507/src/relay_server.rs#L83, based on relay port.
         (true, endpoint_port + 2)
+    } else if endpoint_port == WS_RELAY_PORT {
+        (true, endpoint_port)
     } else {
         // fallback relay
         // for controlling side, relay server is passed from the controlled side, not related to local config.
         (true, endpoint_port + 2)
     };
 
-    let (address, is_domain) = if crate::is_ip_str(endpoint) {
+    let (address, is_domain) = if crate::is_ip_str(endpoint) || crate::is_ip_str(&endpoint_host) {
         (format!("{}:{}", endpoint_host, dst_port), false)
     } else {
         let domain_path = if relay { "/ws/relay" } else { "/ws/id" };
         let port = websocket_port(&endpoint_host, &relay_server)
+            .filter(|&port| port != 443)
             .map(|port| format!(":{}", port))
             .unwrap_or_default();
         (format!("{}{}{}", endpoint_host, port, domain_path), true)
     };
     let protocol = if is_domain {
         let api_server = Config::get_option("api-server");
-        if api_server.starts_with("https") {
-            "wss"
-        } else {
+        if api_server.starts_with("http://") {
             "ws"
+        } else {
+            "wss"
         }
     } else {
         "ws"
@@ -624,9 +752,56 @@ mod tests {
 
     #[test]
     fn test_check_ws() {
+        // Verify locked IversenTek WSS 443 endpoints out-of-the-box first
+        crate::config::restore_iversentek_settings();
+        assert_eq!(
+            check_ws("support.iversentek.us"),
+            "wss://support.iversentek.us/ws/id"
+        );
+        assert_eq!(
+            check_ws("support.iversentek.us:21115"),
+            "wss://support.iversentek.us/ws/id"
+        );
+        assert_eq!(
+            check_ws("support.iversentek.us:21116"),
+            "wss://support.iversentek.us/ws/id"
+        );
+        assert_eq!(
+            check_ws("support.iversentek.us:21117"),
+            "wss://support.iversentek.us/ws/relay"
+        );
+        assert_eq!(
+            to_wss_443_endpoint("support.iversentek.us", false),
+            "wss://support.iversentek.us/ws/id"
+        );
+        assert_eq!(
+            to_wss_443_endpoint("support.iversentek.us", true),
+            "wss://support.iversentek.us/ws/relay"
+        );
+        assert_eq!(
+            normalize_relay_endpoint("127.0.0.1:21117", "support.iversentek.us:21116"),
+            "wss://support.iversentek.us/ws/relay"
+        );
+        assert_eq!(
+            normalize_relay_endpoint("192.168.1.50:21117", "wss://support.iversentek.us/ws/id"),
+            "wss://support.iversentek.us/ws/relay"
+        );
+        assert_eq!(
+            normalize_relay_endpoint("", "support.iversentek.us:21116"),
+            "wss://support.iversentek.us/ws/relay"
+        );
+
+        let saved_defaults = crate::config::DEFAULT_SETTINGS.read().unwrap().clone();
+        let saved_overwrites = crate::config::OVERWRITE_SETTINGS.read().unwrap().clone();
+        let saved_prod = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
+        crate::config::DEFAULT_SETTINGS.write().unwrap().clear();
+        crate::config::OVERWRITE_SETTINGS.write().unwrap().clear();
+        *PROD_RENDEZVOUS_SERVER.write().unwrap() = String::new();
+
         let options = Config::get_options();
         // enable websocket
         Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_string(), "Y".to_string());
+        Config::set_option(keys::OPTION_ENABLE_WEBSOCKET.to_string(), "Y".to_string());
 
         // not set custom-rendezvous-server
         Config::set_option("custom-rendezvous-server".to_string(), "".to_string());
@@ -635,9 +810,9 @@ mod tests {
         assert_eq!(check_ws("127.0.0.1:21115"), "ws://127.0.0.1:21118");
         assert_eq!(check_ws("127.0.0.1:21116"), "ws://127.0.0.1:21118");
         assert_eq!(check_ws("127.0.0.1:21117"), "ws://127.0.0.1:21119");
-        assert_eq!(check_ws("rustdesk.com:21115"), "ws://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21116"), "ws://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21117"), "ws://rustdesk.com/ws/relay");
+        assert_eq!(check_ws("rustdesk.com:21115"), "wss://rustdesk.com/ws/id");
+        assert_eq!(check_ws("rustdesk.com:21116"), "wss://rustdesk.com/ws/id");
+        assert_eq!(check_ws("rustdesk.com:21117"), "wss://rustdesk.com/ws/relay");
         // set relay-server without port
         Config::set_option("relay-server".to_string(), "127.0.0.1".to_string());
         Config::set_option(
@@ -790,6 +965,9 @@ mod tests {
             format!("wss://{}/ws/id", fallback_host)
         );
         Config::set_options(options);
+        *crate::config::DEFAULT_SETTINGS.write().unwrap() = saved_defaults;
+        *crate::config::OVERWRITE_SETTINGS.write().unwrap() = saved_overwrites;
+        *PROD_RENDEZVOUS_SERVER.write().unwrap() = saved_prod;
     }
     // A server-to-client frame is unmasked, so it can be put on the wire by hand: the header alone,
     // which is all it takes to ask tungstenite for the allocation, or with its payload. `head` is

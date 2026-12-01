@@ -115,6 +115,15 @@ pub(crate) fn new_socket(addr: std::net::SocketAddr, reuse: bool) -> Result<TcpS
     Ok(socket)
 }
 
+pub const WAN_RAW_PORT_RANGE: std::ops::RangeInclusive<u16> = 21114..=21119;
+
+#[inline]
+pub fn is_blocked_wan_raw_port(addr: &SocketAddr) -> bool {
+    crate::config::use_ws()
+        && !addr.ip().is_loopback()
+        && WAN_RAW_PORT_RANGE.contains(&addr.port())
+}
+
 impl FramedStream {
     pub async fn new<T: ToSocketAddrs + std::fmt::Display>(
         remote_addr: T,
@@ -122,6 +131,13 @@ impl FramedStream {
         ms_timeout: u64,
     ) -> ResultType<Self> {
         for remote_addr in lookup_host(&remote_addr).await? {
+            if is_blocked_wan_raw_port(&remote_addr) {
+                crate::log::debug!(
+                    "Blocked raw WAN TCP dial to {} under WSS-443 policy",
+                    remote_addr
+                );
+                continue;
+            }
             let local = if let Some(addr) = local_addr {
                 addr
             } else {

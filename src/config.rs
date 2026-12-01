@@ -66,20 +66,20 @@ lazy_static::lazy_static! {
     static ref LOCAL_CONFIG: RwLock<LocalConfig> = RwLock::new(LocalConfig::load());
     static ref STATUS: RwLock<Status> = RwLock::new(Status::load());
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
-    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("".to_owned());
+    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new(RENDEZVOUS_SERVER.to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
     pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
-    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(default_iversentek_settings());
+    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(overwrite_iversentek_settings());
     pub static ref DEFAULT_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(overwrite_iversentek_local_settings());
+    pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(overwrite_iversentek_local_settings());
+    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(hard_iversentek_settings());
+    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(builtin_iversentek_settings());
 }
 
 #[cfg(target_os = "android")]
@@ -113,8 +113,74 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
-pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+pub const RENDEZVOUS_SERVER: &str = "support.iversentek.us";
+pub const RENDEZVOUS_SERVERS: &[&str] = &[RENDEZVOUS_SERVER];
+pub const ID_WSS_ENDPOINT: &str = "wss://support.iversentek.us/ws/id";
+pub const RELAY_WSS_ENDPOINT: &str = "wss://support.iversentek.us/ws/relay";
+pub const WSS_PORT: i32 = 443;
+pub const RS_PUB_KEY: &str = match option_env!("RS_PUB_KEY") {
+    Some(k) if !k.is_empty() => k,
+    _ => "p+ofaGdkFKkQKZ4hCXxKsXFmZyomdVshLQcCo7tq2bc=",
+};
+
+pub fn default_iversentek_settings() -> HashMap<String, String> {
+    HashMap::from([
+        (
+            "custom-rendezvous-server".to_owned(),
+            RENDEZVOUS_SERVER.to_owned(),
+        ),
+        (
+            keys::OPTION_RELAY_SERVER.to_owned(),
+            RENDEZVOUS_SERVER.to_owned(),
+        ),
+        ("key".to_owned(), RS_PUB_KEY.to_owned()),
+        (keys::OPTION_ALLOW_WEBSOCKET.to_owned(), "Y".to_owned()),
+        (keys::OPTION_ENABLE_WEBSOCKET.to_owned(), "Y".to_owned()),
+        ("disable-udp".to_owned(), "Y".to_owned()),
+        (
+            keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK.to_owned(),
+            "N".to_owned(),
+        ),
+        (keys::OPTION_DIRECT_SERVER.to_owned(), "N".to_owned()),
+    ])
+}
+
+pub fn overwrite_iversentek_settings() -> HashMap<String, String> {
+    default_iversentek_settings()
+}
+
+pub fn overwrite_iversentek_local_settings() -> HashMap<String, String> {
+    HashMap::from([
+        ("enable-tcp-punch".to_owned(), "N".to_owned()),
+        ("enable-udp-punch".to_owned(), "N".to_owned()),
+        ("enable-ipv6-punch".to_owned(), "N".to_owned()),
+        ("enable-webrtc".to_owned(), "N".to_owned()),
+    ])
+}
+
+pub fn hard_iversentek_settings() -> HashMap<String, String> {
+    HashMap::from([("disable-tcp-listen".to_owned(), "Y".to_owned())])
+}
+
+pub fn builtin_iversentek_settings() -> HashMap<String, String> {
+    HashMap::from([
+        ("hide-server-settings".to_owned(), "Y".to_owned()),
+        ("hide-websocket-settings".to_owned(), "Y".to_owned()),
+        ("allow-deep-link-server-settings".to_owned(), "N".to_owned()),
+        ("use-raw-tcp-for-api".to_owned(), "N".to_owned()),
+        ("allow-https-21114".to_owned(), "N".to_owned()),
+    ])
+}
+
+pub fn restore_iversentek_settings() {
+    *PROD_RENDEZVOUS_SERVER.write().unwrap() = RENDEZVOUS_SERVER.to_owned();
+    *DEFAULT_SETTINGS.write().unwrap() = default_iversentek_settings();
+    *OVERWRITE_SETTINGS.write().unwrap() = overwrite_iversentek_settings();
+    *DEFAULT_LOCAL_SETTINGS.write().unwrap() = overwrite_iversentek_local_settings();
+    *OVERWRITE_LOCAL_SETTINGS.write().unwrap() = overwrite_iversentek_local_settings();
+    *HARD_SETTINGS.write().unwrap() = hard_iversentek_settings();
+    *BUILTIN_SETTINGS.write().unwrap() = builtin_iversentek_settings();
+}
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
@@ -496,9 +562,33 @@ fn patch(path: PathBuf) -> PathBuf {
 }
 
 impl Config2 {
+    pub fn apply_iversentek_defaults(&mut self) -> bool {
+        let mut changed = false;
+        if self.rendezvous_server != RENDEZVOUS_SERVER {
+            self.rendezvous_server = RENDEZVOUS_SERVER.to_owned();
+            changed = true;
+        }
+        for (k, v) in [
+            ("custom-rendezvous-server", RENDEZVOUS_SERVER),
+            (keys::OPTION_RELAY_SERVER, RENDEZVOUS_SERVER),
+            ("key", RS_PUB_KEY),
+            (keys::OPTION_ALLOW_WEBSOCKET, "Y"),
+            (keys::OPTION_ENABLE_WEBSOCKET, "Y"),
+            ("disable-udp", "Y"),
+            (keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK, "N"),
+        ] {
+            if self.options.get(k).map(|s| s.as_str()) != Some(v) {
+                self.options.insert(k.to_owned(), v.to_owned());
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn load() -> Config2 {
+        let file_missing = !Self::file().exists();
         let mut config = Config::load_::<Config2>("2");
-        let mut store = false;
+        let mut store = file_missing || config.apply_iversentek_defaults();
         if let Some(mut socks) = config.socks {
             let (password, _, store2) =
                 decrypt_str_or_original(&socks.password, PASSWORD_ENC_VERSION);
@@ -522,6 +612,15 @@ impl Config2 {
 
     fn store(&self) {
         let mut config = self.clone();
+        if OVERWRITE_SETTINGS
+            .read()
+            .unwrap()
+            .get("custom-rendezvous-server")
+            .map(|s| s.as_str())
+            == Some(RENDEZVOUS_SERVER)
+        {
+            config.apply_iversentek_defaults();
+        }
         let stored = match try_load_path_for_store::<Self>(Self::file()) {
             Ok(mut stored) => {
                 if stored.trusted_devices_v2().is_err() {
@@ -925,6 +1024,19 @@ impl Config {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
+            #[cfg(unix)]
+            let allow_env_override = unsafe { libc::geteuid() != 0 };
+            #[cfg(not(unix))]
+            let allow_env_override = true;
+            if allow_env_override {
+                if let Ok(custom_dir) = std::env::var("IVERSENTEK_CONFIG_DIR") {
+                    if !custom_dir.is_empty() {
+                        let mut path = PathBuf::from(custom_dir);
+                        path.push(p);
+                        return path;
+                    }
+                }
+            }
             #[cfg(not(target_os = "macos"))]
             let org = "".to_owned();
             #[cfg(target_os = "macos")]
@@ -939,6 +1051,13 @@ impl Config {
             }
             "".into()
         }
+    }
+
+    pub fn reload_from_disk() {
+        let cfg = Config::load();
+        *CONFIG.write().unwrap() = cfg;
+        let cfg2 = Config2::load();
+        *CONFIG2.write().unwrap() = cfg2;
     }
 
     /// Get the log directory path.
@@ -2936,8 +3055,10 @@ pub fn option2bool(option: &str, value: &str) -> bool {
 }
 
 pub fn use_ws() -> bool {
-    let option = keys::OPTION_ALLOW_WEBSOCKET;
-    option2bool(option, &Config::get_option(option))
+    let allow_opt = keys::OPTION_ALLOW_WEBSOCKET;
+    let enable_opt = keys::OPTION_ENABLE_WEBSOCKET;
+    option2bool(allow_opt, &Config::get_option(allow_opt))
+        && option2bool(enable_opt, &Config::get_option(enable_opt))
 }
 
 pub fn allow_insecure_tls_fallback() -> bool {
@@ -2967,6 +3088,7 @@ pub mod keys {
     pub const OPTION_ALLOW_NUMERNIC_ONE_TIME_PASSWORD: &str = "allow-numeric-one-time-password";
     pub const OPTION_DIRECT_SERVER: &str = "direct-server";
     pub const OPTION_ALLOW_WEBSOCKET: &str = "allow-websocket";
+    pub const OPTION_ENABLE_WEBSOCKET: &str = "enable-websocket";
     pub const OPTION_WEBSOCKET_PORT: &str = "websocket-port";
     pub const OPTION_TRACKPAD_SPEED: &str = "trackpad-speed";
     pub const OPTION_REGISTER_DEVICE: &str = "register-device";
@@ -3503,6 +3625,11 @@ mod tests {
 
     #[test]
     fn test_overwrite_settings() {
+        let _lock = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        DEFAULT_SETTINGS.write().unwrap().clear();
+        OVERWRITE_SETTINGS.write().unwrap().clear();
+        DEFAULT_LOCAL_SETTINGS.write().unwrap().clear();
+        OVERWRITE_LOCAL_SETTINGS.write().unwrap().clear();
         DEFAULT_SETTINGS
             .write()
             .unwrap()
@@ -3653,6 +3780,59 @@ mod tests {
         DEFAULT_DISPLAY_SETTINGS.write().unwrap().clear();
         OVERWRITE_DISPLAY_SETTINGS.write().unwrap().clear();
         LOCAL_CONFIG.write().unwrap().options.clear();
+        restore_iversentek_settings();
+    }
+
+    #[test]
+    fn test_iversentek_offline_config_init_and_locking() {
+        let _lock = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        restore_iversentek_settings();
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "iversentek_offline_cfg_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+        std::env::set_var("IVERSENTEK_CONFIG_DIR", &tmp_dir);
+
+        Config::reload_from_disk();
+
+        assert_eq!(
+            Config::get_rendezvous_server(),
+            format!("{}:{}", RENDEZVOUS_SERVER, RENDEZVOUS_PORT)
+        );
+        assert_eq!(
+            Config::get_rendezvous_servers(),
+            vec![RENDEZVOUS_SERVER.to_owned()]
+        );
+        assert_eq!(Config::get_option("custom-rendezvous-server"), RENDEZVOUS_SERVER);
+        assert_eq!(Config::get_option(keys::OPTION_RELAY_SERVER), RENDEZVOUS_SERVER);
+        assert_eq!(Config::get_option("key"), RS_PUB_KEY);
+        assert!(use_ws());
+        assert!(!allow_insecure_tls_fallback());
+
+        // Attempt to clear or overwrite locked server/key options as a residential user.
+        Config::set_option("custom-rendezvous-server".to_owned(), "".to_owned());
+        Config::set_option(keys::OPTION_RELAY_SERVER.to_owned(), "evil.example.com".to_owned());
+        Config::set_option("key".to_owned(), "overwritten".to_owned());
+        Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_owned(), "N".to_owned());
+        Config::set_option(keys::OPTION_ENABLE_WEBSOCKET.to_owned(), "N".to_owned());
+
+        assert_eq!(Config::get_option("custom-rendezvous-server"), RENDEZVOUS_SERVER);
+        assert_eq!(Config::get_option(keys::OPTION_RELAY_SERVER), RENDEZVOUS_SERVER);
+        assert_eq!(Config::get_option("key"), RS_PUB_KEY);
+        assert!(use_ws());
+
+        let cfg2_path = Config2::file();
+        assert!(cfg2_path.exists(), "Config2 TOML must be persisted in empty dir");
+        let persisted_toml = fs::read_to_string(&cfg2_path).unwrap();
+        assert!(persisted_toml.contains(RENDEZVOUS_SERVER));
+        assert!(persisted_toml.contains(RS_PUB_KEY));
+
+        std::env::remove_var("IVERSENTEK_CONFIG_DIR");
+        let _ = fs::remove_dir_all(&tmp_dir);
+        Config::reload_from_disk();
     }
 
     #[test]
