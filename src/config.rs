@@ -54,8 +54,10 @@ const CONFIG_STORE_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
 #[cfg(target_os = "macos")]
 lazy_static::lazy_static! {
-    pub static ref ORG: RwLock<String> = RwLock::new("com.carriez".to_owned());
+    pub static ref ORG: RwLock<String> = RwLock::new("us.iversentek".to_owned());
 }
+
+pub const APP_DISPLAY_NAME: &str = "IversenTek Remote Support";
 
 type Size = (i32, i32, i32, i32);
 type KeyPair = (Vec<u8>, Vec<u8>);
@@ -68,7 +70,7 @@ lazy_static::lazy_static! {
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
     pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new(RENDEZVOUS_SERVER.to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
-    pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());
+    pub static ref APP_NAME: RwLock<String> = RwLock::new("IversenTek-Support".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
@@ -96,8 +98,8 @@ lazy_static::lazy_static! {
     pub static ref APP_HOME_DIR: RwLock<String> = Default::default();
 }
 
-pub const LINK_DOCS_HOME: &str = "https://rustdesk.com/docs/en/";
-pub const LINK_DOCS_X11_REQUIRED: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required";
+pub const LINK_DOCS_HOME: &str = "https://iversentek.us";
+pub const LINK_DOCS_X11_REQUIRED: &str = "https://iversentek.us";
 
 lazy_static::lazy_static! {
     pub static ref HELPER_URL: HashMap<&'static str, &'static str> = HashMap::from([
@@ -151,6 +153,8 @@ pub fn overwrite_iversentek_settings() -> HashMap<String, String> {
 
 pub fn overwrite_iversentek_local_settings() -> HashMap<String, String> {
     HashMap::from([
+        ("theme".to_owned(), "dark".to_owned()),
+        ("enable-check-update".to_owned(), "N".to_owned()),
         ("enable-tcp-punch".to_owned(), "N".to_owned()),
         ("enable-udp-punch".to_owned(), "N".to_owned()),
         ("enable-ipv6-punch".to_owned(), "N".to_owned()),
@@ -159,7 +163,10 @@ pub fn overwrite_iversentek_local_settings() -> HashMap<String, String> {
 }
 
 pub fn hard_iversentek_settings() -> HashMap<String, String> {
-    HashMap::from([("disable-tcp-listen".to_owned(), "Y".to_owned())])
+    HashMap::from([
+        ("disable-installation".to_owned(), "Y".to_owned()),
+        ("disable-tcp-listen".to_owned(), "Y".to_owned()),
+    ])
 }
 
 pub fn builtin_iversentek_settings() -> HashMap<String, String> {
