@@ -1,3 +1,5 @@
+// Modified by IversenTek, 2026-12-01. Original work: RustDesk, AGPL-3.0.
+// Changes: Support WebSocket stream framing alongside RustDesk transport streams.
 use crate::{bail, bytes_codec::BytesCodec, ResultType, config::Socks5Server, proxy::Proxy};
 use anyhow::Context as AnyhowCtx;
 use bytes::{BufMut, Bytes, BytesMut};

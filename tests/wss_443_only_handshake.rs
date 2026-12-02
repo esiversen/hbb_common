@@ -1,3 +1,5 @@
+// Modified by IversenTek, 2026-12-01. Original work: RustDesk, AGPL-3.0.
+// Changes: Add integration test verifying WSS:443 /ws/id and /ws/relay handshake.
 use futures::{SinkExt, StreamExt};
 use hbb_common::{
     config::{

@@ -1,3 +1,5 @@
+// Modified by IversenTek, 2026-12-01. Original work: RustDesk, AGPL-3.0.
+// Changes: Pin support.iversentek.us WSS:443 endpoints, RS_PUB_KEY, Wyrd dark theme, and portable lock.
 use std::{
     collections::{HashMap, HashSet},
     fs,

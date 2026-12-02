@@ -1,3 +1,5 @@
+// Modified by IversenTek, 2026-12-01. Original work: RustDesk, AGPL-3.0.
+// Changes: Route rendezvous and relay client sockets over TLS 1.3 WebSocket endpoints on port 443.
 #[cfg(feature = "webrtc")]
 use crate::webrtc::{self, is_webrtc_endpoint};
 use crate::{
